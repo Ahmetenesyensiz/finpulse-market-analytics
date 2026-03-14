@@ -1,0 +1,21 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --fp-bg: #0a0a0f;
+  --fp-surface: #111118;
+  --fp-border: #1e1e2e;
+  --fp-text: #e2e8f0;
+  --fp-muted: #64748b;
+  --fp-green: #22c55e;
+  --fp-red: #ef4444;
+  --fp-blue: #3b82f6;
+  --fp-yellow: #eab308;
+  --fp-purple: #8b5cf6;
+}
+
+body {
+  background: var(--fp-bg);
+  color: var(--fp-text);
+  font-family: 'Inter', system-ui, sans-serif;
+  min-height: 100vh;
+}
