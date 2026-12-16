@@ -1,142 +1,89 @@
-# FinPulse — Real-Time Market Analytics Platform
+# FinPulse: Gerçek Zamanlı Piyasa Analizi
 
-Gerçek zamanlı kripto para piyasası analiz platformu. Apache Kafka tabanlı event-driven mikroservis mimarisi ile Binance WebSocket API'den anlık veri çekerek RSI, Bollinger Bands ve Hareketli Ortalama hesaplar.
+Binance'ten canlı kripto fiyatlarını çeker, RSI, Bollinger Bands ve 20 periyotluk hareketli ortalama hesaplar, fiyat alarmlarını WebSocket ile tarayıcıya iletir. Apache Kafka etrafında dört Spring Boot mikroservisinden oluşur.
+
+<!-- Ekran görüntüleri buraya (docs/): dashboard, analiz grafiği, alarmlar sayfası. -->
 
 ## Mimari
 
 ```
-Binance WebSocket API
- ↓
-data-collector-service (8081) → Kafka: price-updates
- ↓
-analytics-service (8082) → Redis cache
- ↓
-alert-service (8083) → WebSocket → React Frontend
- ↑
-api-gateway (8080) — Routing
+Binance WebSocket API (BTC, ETH, BNB, SOL, XRP ticker)
+        │
+        ▼
+data-collector-service :8081 ──► Kafka topic "price-updates" (key = sembol)
+                                        │
+                     ┌──────────────────┴──────────────────┐
+                     ▼                                     ▼
+        analytics-service :8082                 alert-service :8083
+        RSI, MA20, Bollinger, anomali           alarm kuralları Redis'te
+        sonuçlar Redis'te (30 sn TTL)           STOMP /topic/alerts
+                     │                                     │
+                     └──────────► api-gateway :8080 ◄──────┘
+                                        │
+                                React dashboard :5173
 ```
+
+Tasarım notları:
+
+- **Kafka ile dağıtım.** Analiz ve alarm servisleri aynı fiyat akışını ayrı consumer group'larla okur. Böylece toplayıcı servise dokunmadan biri yeniden başlatılabilir ya da yeni bir tüketici eklenebilir.
+- **Mesaj anahtarı sembol.** Bir paritenin güncellemeleri sırasını korur.
+- **Kısa Redis TTL.** Akış durursa eski analiz sonuçları güncelmiş gibi gösterilmez, süresi dolunca kaybolur.
+
+## Göstergeler
+
+| Gösterge | Ayar |
+|---|---|
+| RSI | 14 periyot; 70 üstü aşırı alım, 30 altı aşırı satım |
+| Hareketli ortalama | MA20 |
+| Bollinger Bands | 20 periyot, 2 standart sapma |
+| Anomali | fiyatın son ortalamadan %3'ten fazla sapması |
+
+Hesaplamalar için her sembolün son 50 fiyatı bellekte tutulur.
 
 ## Teknolojiler
 
-**Backend**
-- Spring Boot 4.0.3 x4 mikroservis
-- Apache Kafka (Confluent 7.9.0) — event-driven mesajlaşma
-- Redis 7 — analiz sonuçları cache
-- Spring Cloud Gateway — API Gateway
-- Spring WebSocket (STOMP) — anlık bildirimler
-- Docker Compose — Kafka + Redis + Kafka UI
+- **Backend:** Java 17, Spring Boot (4 servis), Spring Cloud Gateway, Spring Kafka, Spring Data Redis, Spring WebSocket (STOMP)
+- **Altyapı:** Apache Kafka (Confluent 7.9.0), Redis 7, Kafka UI, Docker Compose
+- **Frontend:** React 18, Vite, Recharts, SockJS + STOMP, Axios
 
-**Frontend**
-- React 18 + Vite
-- Recharts — fiyat grafikleri
-- Lucide React — ikonlar
-- Axios — HTTP istekleri
-- SockJS + STOMP — WebSocket bağlantısı
+## Kurulum ve çalıştırma
 
-**Algoritmalar**
-- RSI (Relative Strength Index) — 14 periyot
-- Bollinger Bands — 20 periyot, 2 standart sapma
-- Hareketli Ortalama (MA20)
-- Anomali tespiti — %3 sapma eşiği
-
-## Servisler
-
-| Servis | Port | Açıklama |
-|--------|------|----------|
-| api-gateway | 8080 | Merkezi giriş noktası, routing |
-| data-collector-service | 8081 | Binance WS bağlantısı, Kafka producer |
-| analytics-service | 8082 | Kafka consumer, algoritma hesaplama, Redis cache |
-| alert-service | 8083 | Fiyat alarmları, WebSocket broker |
-| React Frontend | 5173 | Dashboard, analiz grafikleri, alarm yönetimi |
-| Kafka | 9092 | Message broker |
-| Redis | 6379 | Cache layer |
-| Kafka UI | 8090 | Kafka monitoring |
-
-## Takip Edilen Semboller
-
-BTCUSDT · ETHUSDT · BNBUSDT · SOLUSDT · XRPUSDT
-
-## Kurulum
-
-### Gereksinimler
-
-- Java 17
-- Node.js 18+
-- Docker Desktop
-
-### 1. Altyapıyı Başlat
+Gereksinimler: Java 17, Node.js 18+, Docker.
 
 ```bash
-docker-compose up -d
-```
+# 1. Kafka, Zookeeper, Redis ve Kafka UI
+docker compose up -d
 
-### 2. Servisleri Başlat (ayrı terminallerde)
-
-```bash
+# 2. Servisler, her biri ayrı terminalde
 cd data-collector-service && ./mvnw spring-boot:run
-cd analytics-service && ./mvnw spring-boot:run
-cd alert-service && ./mvnw spring-boot:run
-cd api-gateway && ./mvnw spring-boot:run
+cd analytics-service      && ./mvnw spring-boot:run
+cd alert-service          && ./mvnw spring-boot:run
+cd api-gateway            && ./mvnw spring-boot:run
+
+# 3. Frontend
+cd frontend && npm install && npm run dev
 ```
 
-### 3. Frontend
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-### 4. Aç
-
-- Frontend: http://localhost:5173
-- Analytics API: http://localhost:8082/api/analytics/all
+- Dashboard: http://localhost:5173
 - Kafka UI: http://localhost:8090
 
-## API Endpoints
+## API
 
-### Analytics Service (8082)
+| Metot | Uç nokta | Açıklama |
+|---|---|---|
+| GET | `/api/analytics/all` | Tüm semboller için son analiz |
+| GET | `/api/analytics/{symbol}` | Tek sembolün analizi |
+| GET | `/api/analytics/history/{symbol}` | Son fiyat geçmişi |
+| GET | `/api/alerts` | Aktif alarm kuralları |
+| POST | `/api/alerts` | Alarm kuralı oluştur (fiyatın ABOVE / BELOW) |
+| DELETE | `/api/alerts/{id}` | Alarm kuralını sil |
 
-```
-GET /api/analytics/all — Tüm coinlerin analiz sonuçları
-GET /api/analytics/{symbol} — Tek coin analizi
-GET /api/analytics/history/{symbol} — Fiyat geçmişi
-GET /api/analytics/health — Servis durumu
-```
+WebSocket: `/ws`, topic `/topic/alerts`.
 
-### Alert Service (8083)
+## Sonraki adımlar
 
-```
-GET /api/alerts — Aktif alarmlar
-POST /api/alerts — Yeni alarm kur
-DELETE /api/alerts/{id} — Alarm sil
-GET /api/alerts/health — Servis durumu
-```
+- İndikatörler yeniden başlatmada kaybolmasın diye fiyat geçmişini kalıcı tut (örneğin Redis ya da TimescaleDB)
+- Kafka ve Redis için Testcontainers ile entegrasyon testleri
+- Tüm sistemi tek `docker compose up` ile ayağa kaldırma
 
-### WebSocket
-
-```
-Endpoint: ws://localhost:8083/ws
-Topic: /topic/alerts
-```
-
-## Ekran Görüntüleri
-
-### Dashboard
-Gerçek zamanlı fiyat kartları, RSI sinyalleri, Bollinger Bands değerleri
-
-### Teknik Analiz
-Coin başına fiyat geçmişi grafiği, MA20 ve Bollinger Bands referans çizgileri
-
-### Alarmlar
-Fiyat alarmı kurma, WebSocket üzerinden anlık bildirim
-
-## Geliştirici
-
-**Ahmet Enes Yensiz**  
-Bursa Teknik Üniversitesi
-
-Ayrıca bakınız:
-- [URL Shortener API](https://github.com/Ahmetenesyensiz/url-shortener-api)
-- [Kafka Order System](https://github.com/Ahmetenesyensiz/kafka-order-system)
-- [Agrox Omni Platform](https://github.com/Ahmetenesyensiz/agrox-omni-platform)
+Bu bir öğrenme ve portfolyo projesidir, yatırım tavsiyesi değildir.
